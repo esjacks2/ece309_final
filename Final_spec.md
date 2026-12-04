@@ -74,6 +74,7 @@ Everything else is provided, including:
 
 > **AI use.** The course AI policy applies (see the syllabus). You may use AI tools to explain concepts and compiler errors and to help you debug code **you wrote**. You may **not** use them to generate the graded data structures listed above. Your design log must say which tools you used and for what. You may be asked to explain or change any part of your code in person (§8).
 
+
 ---
 
 ## 2. The Big Picture: Three Short Sessions
