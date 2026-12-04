@@ -23,6 +23,8 @@
 // Helpers you can use (tests/test_helpers.h): TempDir, write_text,
 // write_skill, FixedPolicy, ScriptedConfirmer, LinesInput, StringOutput,
 // parse_ok, args1. ManualClock is in policy/policy.h.
+#include <chrono>
+#include <iostream>
 #include <algorithm>
 #include <random>
 #include <stdexcept>
@@ -466,4 +468,139 @@ TEST(index_duplicate_words) {
     CHECK(ix.search("missing", 3).empty());
     CHECK(ix.search("dog", 0).empty());
 }
+
+
+
+#include <chrono>
+#include <iostream>
+#include <algorithm>
+#include <random>
+
+// Compare heap performance against sorting.
+TEST(heap_performance) {
+    std::mt19937 rng(42);
+    std::vector<int> nums;
+
+    for (int i = 0; i < 100000; i++) {
+        nums.push_back(static_cast<int>(rng() % 1000000));
+    }
+
+    auto copy = nums;
+
+    auto start = std::chrono::steady_clock::now();
+
+    auto result = top_k(nums, 10);
+
+    auto end = std::chrono::steady_clock::now();
+
+    double heap_time =
+        std::chrono::duration<double, std::milli>(end - start).count();
+
+    start = std::chrono::steady_clock::now();
+
+    std::sort(copy.begin(), copy.end(), std::greater<int>());
+
+    end = std::chrono::steady_clock::now();
+
+    double sort_time =
+        std::chrono::duration<double, std::milli>(end - start).count();
+
+    copy.resize(10);
+
+    CHECK_EQ(result, copy);
+
+    std::cout << "\nHeap performance:\n";
+    std::cout << "top_k: " << heap_time << " ms\n";
+    std::cout << "std::sort: " << sort_time << " ms\n";
+}
+
+// Compare sequential and shuffled BST heights.
+TEST(bst_performance) {
+    MemoryIndex sequential;
+    MemoryIndex shuffled;
+
+    std::vector<std::uint64_t> ids;
+
+    for (std::uint64_t i = 1; i <= 1000; i++) {
+        sequential.insert({i, "memory"});
+        ids.push_back(i);
+    }
+
+    std::mt19937 rng(42);
+
+    std::shuffle(ids.begin(), ids.end(), rng);
+
+    for (auto id : ids) {
+        shuffled.insert({id, "memory"});
+    }
+
+    std::cout << "\nBST performance:\n";
+    std::cout << "Sequential height: "
+              << sequential.height() << "\n";
+
+    std::cout << "Shuffled height: "
+              << shuffled.height() << "\n";
+
+    CHECK_EQ(sequential.size(), shuffled.size());
+}
+
+// Compare indexed search against linear search.
+TEST(index_performance) {
+    std::cout << "\nIndex performance:\n";
+
+    for (std::size_t n : {100, 1000, 5000}) {
+        SkillIndex index;
+        std::vector<std::string> docs;
+
+        for (std::size_t i = 0; i < n; i++) {
+            std::string text = "general document example";
+
+            if (i % 20 == 0) {
+                text += " python";
+            }
+
+            if (i % 50 == 0) {
+                text += " coding";
+            }
+
+            docs.push_back(text);
+            index.add(i, text);
+        }
+
+        int trials = 100;
+
+        double index_time = 0;
+        double linear_time = 0;
+
+        for (int i = 0; i < trials; i++) {
+            auto start = std::chrono::steady_clock::now();
+
+            auto indexed = index.search("python coding", 10);
+
+            auto end = std::chrono::steady_clock::now();
+
+            index_time += std::chrono::duration<double, std::milli>(
+                end - start).count();
+
+            start = std::chrono::steady_clock::now();
+
+            auto linear = linear_search(docs, "python coding", 10);
+
+            end = std::chrono::steady_clock::now();
+
+            linear_time += std::chrono::duration<double, std::milli>(
+                end - start).count();
+
+            CHECK_EQ(indexed, linear);
+        }
+
+        std::cout << "Documents: " << n << "\n";
+        std::cout << "Index average: "
+                  << index_time / trials << " ms\n";
+
+        std::cout << "Linear average: "
+                  << linear_time / trials << " ms\n";
+    }
+}
+
 int main(int argc, char** argv) { return mt::run_all(argc, argv); }
