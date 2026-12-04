@@ -23,7 +23,9 @@
 // Helpers you can use (tests/test_helpers.h): TempDir, write_text,
 // write_skill, FixedPolicy, ScriptedConfirmer, LinesInput, StringOutput,
 // parse_ok, args1. ManualClock is in policy/policy.h.
-
+#include <algorithm>
+#include <random>
+#include <stdexcept>
 #include "../mini_test.h"
 #include "../test_helpers.h"
 
@@ -192,5 +194,276 @@ TEST(index_ranking_and_ties) {
 // =========================================================================
 // Your tests (at least 12 more). Spec §8 lists what they must cover.
 // =========================================================================
+// Test empty heap and top_k edge cases.
+TEST(heap_empty_and_top_k) {
+    MinHeap<int> h;
 
+    CHECK(h.empty());
+    CHECK_THROWS(h.top(), std::out_of_range);
+    CHECK_THROWS(h.pop(), std::out_of_range);
+
+    std::vector<int> nums{4, 1, 7, 2};
+
+    CHECK(top_k(nums, 0).empty());
+    CHECK_EQ(top_k(nums, 10),
+             (std::vector<int>{7, 4, 2, 1}));
+}
+
+// Compare top_k with a full sort.
+TEST(heap_random_comparison) {
+    std::mt19937 rng(42);
+    std::vector<int> nums;
+
+    for (int i = 0; i < 1000; i++) {
+        nums.push_back(static_cast<int>(rng() % 10000));
+    }
+
+    auto got = top_k(nums, 10);
+
+    std::sort(nums.begin(), nums.end(), std::greater<int>());
+    nums.resize(10);
+
+    CHECK_EQ(got, nums);
+}
+
+// Test caches with capacities of zero and one.
+TEST(lru_small_capacity) {
+    LruCache<std::string, int> a(0);
+
+    a.put("a", 1);
+    CHECK_EQ(a.size(), std::size_t{0});
+    CHECK(a.get("a") == nullptr);
+
+    LruCache<std::string, int> b(1);
+
+    b.put("a", 1);
+    b.put("b", 2);
+
+    CHECK(!b.contains("a"));
+    CHECK(b.contains("b"));
+    CHECK_EQ(b.stats().evictions, std::size_t{1});
+}
+
+// Test updating a key and checking stats.
+TEST(lru_update_and_stats) {
+    LruCache<std::string, int> c(2);
+
+    c.put("a", 1);
+    c.put("b", 2);
+    c.put("a", 5);
+
+    REQUIRE(c.get("a") != nullptr);
+    CHECK_EQ(*c.get("a"), 5);
+    CHECK(c.get("missing") == nullptr);
+
+    c.put("c", 3);
+
+    CHECK(!c.contains("b"));
+    CHECK_EQ(c.stats().hits, std::size_t{2});
+    CHECK_EQ(c.stats().misses, std::size_t{1});
+    CHECK_EQ(c.stats().evictions, std::size_t{1});
+}
+
+// Test removing the head, middle and tail.
+TEST(lru_erase_nodes) {
+    LruCache<std::string, int> c(4);
+
+    c.put("a", 1);
+    c.put("b", 2);
+    c.put("c", 3);
+    c.put("d", 4);
+
+    CHECK(c.erase("d"));
+    CHECK_EQ(c.keys_mru_to_lru(),
+             (std::vector<std::string>{"c", "b", "a"}));
+
+    CHECK(c.erase("b"));
+    CHECK_EQ(c.keys_mru_to_lru(),
+             (std::vector<std::string>{"c", "a"}));
+
+    CHECK(c.erase("a"));
+    CHECK_EQ(c.keys_mru_to_lru(),
+             (std::vector<std::string>{"c"}));
+
+    CHECK(!c.erase("missing"));
+}
+
+// Test duplicate records and tree height.
+TEST(bst_duplicate_and_height) {
+    MemoryIndex t;
+
+    CHECK_EQ(t.height(), std::size_t{0});
+
+    REQUIRE(t.insert({50, "a"}));
+    REQUIRE(t.insert({30, "b"}));
+    REQUIRE(t.insert({70, "c"}));
+    REQUIRE(t.insert({20, "d"}));
+
+    CHECK(!t.insert({50, "duplicate"}));
+
+    CHECK_EQ(t.size(), std::size_t{4});
+    CHECK_EQ(t.height(), std::size_t{3});
+
+    REQUIRE(t.find(50) != nullptr);
+    CHECK_EQ(t.find(50)->text, std::string("a"));
+}
+
+// Test leaf, one-child and root removal.
+TEST(bst_remove_cases) {
+    MemoryIndex t;
+
+    t.insert({50, "a"});
+    t.insert({30, "b"});
+    t.insert({70, "c"});
+    t.insert({20, "d"});
+
+    CHECK(t.remove(70));
+    CHECK(t.remove(30));
+    CHECK(t.remove(50));
+
+    CHECK_EQ(t.size(), std::size_t{1});
+    CHECK_EQ(t.height(), std::size_t{1});
+    CHECK(t.find(20) != nullptr);
+
+    CHECK(t.remove(20));
+    CHECK_EQ(t.size(), std::size_t{0});
+    CHECK(!t.remove(100));
+}
+
+// Protected items should survive even over budget.
+TEST(ctx_protected_items) {
+    std::vector<ContextItem> items{
+        {Role::System, 10, false},
+        {Role::Tool, 10, false},
+        {Role::User, 10, true},
+        {Role::Assistant, 10, false}
+    };
+
+    ContextPlan p = select_context(items, 20, 1);
+
+    CHECK_EQ(p.keep,
+             (std::vector<std::size_t>{0, 2, 3}));
+    CHECK_EQ(p.total_tokens, std::size_t{30});
+    CHECK(p.over_budget);
+
+    p = select_context(items, 100, 1);
+
+    CHECK_EQ(p.keep.size(), std::size_t{4});
+    CHECK(!p.over_budget);
+}
+
+// Test allowlist, blocked patterns and confirmation.
+TEST(pol_individual_policies) {
+    AllowlistPolicy allow({"ls", "git"});
+    ArgumentPatternPolicy pattern({";", "rm -rf", ""});
+    ConfirmPolicy confirm({"git"});
+
+    CommandRequest req;
+
+    req.program = "ls";
+    CHECK(allow.evaluate(req).kind == Decision::Kind::Allow);
+    CHECK(pattern.evaluate(req).kind == Decision::Kind::Allow);
+    CHECK(confirm.evaluate(req).kind == Decision::Kind::Allow);
+
+    req.program = "rm";
+    CHECK(allow.evaluate(req).kind == Decision::Kind::Deny);
+
+    req.program = "git";
+    CHECK(confirm.evaluate(req).kind == Decision::Kind::Ask);
+
+    req.program = "rm -rf";
+    CHECK(pattern.evaluate(req).kind == Decision::Kind::Deny);
+}
+
+// Test a policy chain inside another policy chain.
+TEST(pol_nested_chain) {
+    PolicyChain outer;
+
+    auto inner = std::make_unique<PolicyChain>();
+
+    inner->add(std::make_unique<FixedPolicy>(
+        Decision::Kind::Allow, "allow"));
+
+    inner->add(std::make_unique<FixedPolicy>(
+        Decision::Kind::Ask, "ask"));
+
+    outer.add(std::move(inner));
+
+    CommandRequest req;
+    req.program = "git";
+
+    CHECK(outer.evaluate(req).kind == Decision::Kind::Ask);
+
+    outer.add(std::make_unique<FixedPolicy>(
+        Decision::Kind::Deny, "deny"));
+
+    CHECK(outer.evaluate(req).kind == Decision::Kind::Deny);
+}
+
+// Test dependency chains, cycles and missing nodes.
+TEST(graph_edge_cases) {
+    DepGraph g;
+
+    g.add_node("a");
+    g.add_node("b");
+    g.add_node("c");
+    g.add_node("d");
+
+    g.add_edge("a", "b");
+    g.add_edge("b", "c");
+
+    std::vector<std::string> order;
+    std::string error;
+
+    REQUIRE(g.order_from("a", &order, &error));
+
+    CHECK_EQ(order,
+             (std::vector<std::string>{"c", "b", "a"}));
+
+    g.add_edge("d", "c");
+
+    CHECK_EQ(g.dependents("c"),
+             (std::vector<std::string>{"b", "d", "a"}));
+
+    g.add_edge("c", "a");
+
+    CHECK(!g.order_from("a", &order, &error));
+    CHECK_EQ(error, std::string("cycle: a -> b -> c -> a"));
+
+    DepGraph self;
+    self.add_node("x");
+    self.add_edge("x", "x");
+
+    CHECK(!self.order_from("x", &order, &error));
+    CHECK_EQ(error, std::string("cycle: x -> x"));
+
+    DepGraph missing;
+    missing.add_node("a");
+    missing.add_edge("a", "gone");
+
+    CHECK(!missing.order_from("a", &order, &error));
+    CHECK_EQ(error,
+             std::string("missing: gone (required by a)"));
+}
+
+// Repeated words should only count once per document.
+TEST(index_duplicate_words) {
+    SkillIndex ix;
+
+    ix.add(0, "dog dog dog");
+    ix.add(1, "dog cat");
+    ix.add(2, "cat cat");
+
+    REQUIRE(ix.postings("dog") != nullptr);
+
+    CHECK_EQ(*ix.postings("dog"),
+             (std::vector<std::size_t>{0, 1}));
+
+    CHECK_EQ(ix.search("dog dog cat", 3),
+             (std::vector<std::size_t>{1, 0, 2}));
+
+    CHECK(ix.search("", 3).empty());
+    CHECK(ix.search("missing", 3).empty());
+    CHECK(ix.search("dog", 0).empty());
+}
 int main(int argc, char** argv) { return mt::run_all(argc, argv); }
