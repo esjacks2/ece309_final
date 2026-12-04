@@ -2,6 +2,7 @@
 
 #include "memory/context_builder.h"
 #include "util/min_heap.h"
+#include <utility>
 
 ContextPlan select_context(const std::vector<ContextItem>& items,
                            std::size_t budget, std::size_t keep_recent) {
@@ -20,8 +21,48 @@ ContextPlan select_context(const std::vector<ContextItem>& items,
     //    collect the indices still marked true, in ascending order.
     //  * total_tokens is the sum of the KEPT items; over_budget is
     //    total_tokens > budget.
-    (void)items;
-    (void)budget;
-    (void)keep_recent;
-    return {};
+
+    ContextPlan plan;
+    std::vector<bool> keep(items.size(), true);
+
+    for (const ContextItem& item : items) {
+        plan.total_tokens += item.tokens;
+    }
+
+    if (plan.total_tokens > budget) {
+        MinHeap<std::pair<int, std::size_t>> heap;
+
+        std::size_t recent_start = 0;
+
+        if (keep_recent < items.size()) {
+            recent_start = items.size() - keep_recent;
+        }
+
+        for (std::size_t i = 0; i < items.size(); i++) {
+            if (items[i].role == Role::System ||
+                items[i].pinned ||
+                i >= recent_start) {
+                continue;
+            }
+
+            heap.push({drop_rank(items[i].role), i});
+        }
+
+        while (plan.total_tokens > budget && !heap.empty()) {
+            std::size_t index = heap.pop().second;
+
+            keep[index] = false;
+            plan.total_tokens -= items[index].tokens;
+        }
+    }
+
+    for (std::size_t i = 0; i < items.size(); i++) {
+        if (keep[i]) {
+            plan.keep.push_back(i);
+        }
+    }
+
+    plan.over_budget = plan.total_tokens > budget;
+
+    return plan;
 }
